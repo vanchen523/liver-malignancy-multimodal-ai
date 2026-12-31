@@ -9,16 +9,16 @@ the code plus the private label dictionary.
 
 | Protocol | Training seeds | Used for |
 |---|---|---|
-| Read-Films campaign (manuscript Table 3) | `22, 53, 84, 115, 146, 177, 208, 239, 270, 301` (10 seeds) | raw-scale campaign, n=13 variants |
-| 20-partition × 5-seed campaign (Tables 4/5/8) | `22, 53, 84, 115, 146` | per-fold-standardized full-scale grid |
-| Fixed-training-seed repeat CV (Table 4) | `2026` (single fixed seed, 20 partitions) | paired-difference statistics |
-| split-1988 × 5-seed protocol (Tables 9/10) | `22, 53, 84, 115, 146` | head/route/stacking/calibration/DCA analyses |
+| Read-Films campaign (manuscript Table 2) | `22, 53, 84, 115, 146, 177, 208, 239, 270, 301` (10 seeds) | raw-scale campaign, n=13 variants, fixed partition |
+| 20-partition × 5-seed campaign (Tables 3/4/6) | `22, 53, 84, 115, 146` | per-fold-standardized full-scale grid |
+| Fixed-training-seed repeat CV (Table 5, Fig. 3, S1) | `2026` (single fixed seed, 20 partitions) | paired-difference and leave-one-out statistics |
+| fixed-partition × 5-seed protocol (Tables 7/9, Fig. 4) | `22, 53, 84, 115, 146` | subgroup CIs, calibration, decision curves |
 
 ## 2. Data-split (partition) seeds
 
 | Protocol | Split seeds |
 |---|---|
-| Primary split (campaign, head comparisons, calibration, DCA) | `1988` |
+| Primary fixed partition (campaign, CIs, calibration, DCA, permutation) | `1988` |
 | 20-partition repeated CV | `1988, 2001, 2002, …, 2019` (20 partitions) |
 
 - Fold generation: `StratifiedKFold(n_splits=5, shuffle=True, random_state=split_seed)` on the
@@ -33,8 +33,9 @@ the code plus the private label dictionary.
 - **Merged OOF**: each patient is predicted exactly once by the fold that did not train on that
   patient; the five folds are merged into a single 229-patient prediction vector per run, and AUC is
   computed on the merged vector (not the mean of per-fold AUCs).
-- **Run-level aggregation**: AUC/accuracy reported as mean ± SD across the protocol's seeds;
-  win counts (e.g., 19/20 partitions) are computed per partition.
+- **Run-level aggregation**: AUC/accuracy reported as mean ± SD across the protocol's seeds (or
+  across the 20 partitions for the fixed-seed campaign); partition win counts (e.g., 19/20) are
+  computed per partition.
 - **Subgroup accuracies** use the criteria-defined subgroups A/B/C/D (`yazu4.py`; n = 121/13/35/60).
 
 ## 4. Reproducibility notes

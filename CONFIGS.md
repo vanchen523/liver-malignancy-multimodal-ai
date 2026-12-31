@@ -1,7 +1,7 @@
 # Experiment Configurations
 
-All values below are taken verbatim from the manuscript Methods (December 2026 revised version) and
-the default argument values of the scripts in this repository.
+All values below are taken verbatim from the manuscript Methods (current version) and the default
+argument values of the scripts in this repository.
 
 ## 1. CT acquisition and preprocessing
 
@@ -14,7 +14,7 @@ the default argument values of the scripts in this repository.
 | Spatial resampling | Bilinear interpolation to 128 × 128 pixels per slice | Methods; `rerun/build_cache.py` |
 | Intensity window | Window level/width −150 to 1,000 HU, then normalization | Methods; `rerun/build_cache.py` |
 | Sequence assembly | Slices concatenated in acquisition order, stored as `.npy` | Methods |
-| Sequence length | Fixed at 512 frames per patient: zero-padding for shorter sequences, truncation for longer ones | Methods; `rerun/build_cache.py` |
+| Sequence length | Fixed at 512 frames per patient: zero-padding for shorter sequences, truncation for longer ones | Methods |
 | Cache tensor shape | (512, 128, 128) per patient (campaign cache) | `rerun/build_cache.py` |
 | Tumor-free slices | Deliberately retained (anatomical context) | Methods |
 
@@ -29,27 +29,43 @@ the default argument values of the scripts in this repository.
 | 56 | Scale 55 + history feature |
 
 - Missing laboratory values: replaced with 0 plus a 22-dimensional missingness-indicator vector.
-- **Standardization**: Read-Films campaign (Table 3) uses the **raw** feature vector (no additional
-  standardization; CT branch uses the fixed HU windowing above). All other analyses (20×5 campaign,
-  seed-2026 repeat CV, split-1988 × 5-seed protocol) standardize auxiliary features **per fold**:
-  scaler fitted on the internal training data only, standardized values clipped to **±5**.
-  Raw-scale and standardized AUCs are therefore not directly comparable (manuscript Table 1).
+- **Standardization**: the Read-Films campaign (Table 2) uses the **raw** feature vector (no
+  additional standardization; CT branch uses the fixed HU windowing above). All other analyses
+  (20-partition × 5-seed campaign, fixed-training-seed (2026) campaign, fixed-partition × 5-seed
+  protocol) standardize auxiliary features **per fold**: scaler fitted on the internal training data
+  only, standardized values clipped to **±5**. Raw-scale and standardized AUCs are therefore not
+  directly comparable.
+- The manuscript's main tables report four feature sets {5, 51, 55, 56}; the grid script additionally
+  produces scale-50 runs.
 - Label assignment and training are at the **patient level** (no scan-level leakage).
 
-## 3. Models
+## 3. SimCLR pretraining and deduplication
+
+| Parameter | Value |
+|---|---|
+| Candidate examinations | 950 contrast-enhanced abdominal CT studies (same center, 2020–2024, reports mentioning a liver space-occupying lesion) |
+| Patient-level deduplication | 9 candidate examinations belonging to 9 patients also present in the 229-patient labeled cohort were excluded |
+| Final pretraining list | **941 examinations, no patient-level overlap with the labeled cohort** |
+| Audit script | `rerun/analysis/pretrain_overlap_sensitivity.py` — computes the overlap list at runtime from the evaluation cache ∩ pretraining cache, and re-scores all campaign models with the 9 patients excluded (conservative bound; ΔAUC ≈ 0 because the 9 patients were filtered out of pretraining by the 941-entry label CSV) |
+| Encoder | ResNet-50 with projection head; frozen after pretraining |
+| Feature output | 2,048-dim per-slice features (stored f16) |
+| Entry points | `train_simclr.py`, `train_simclr_val.py` |
+
+## 4. Models
 
 | Component | Configuration |
 |---|---|
 | CT encoder (Route 1) | 2D ResNet-50, SimCLR-pretrained initialization (`encoder_init=simclr`); ImageNet-initialized control variant (`encoder_init=imagenet`) |
 | Route 1 fusion | Auxiliary-feature expansion + feature-level fusion → BiGRU (hidden 64) → two-layer FC classification head (`model.py`, `BiGRUmodel.py`) |
-| Route 2 gated fusion | Frozen SimCLR encoder per-patient CT embeddings injected into a clinical trunk via per-sample gate `g = sigmoid(gate([c, t]))`; CT embeddings optionally reduced by PCA to 32 dims (`ct_pca_dim=32`) (`gated_fusion_model.py`, `preprocess_transfer/train_ctfusion.py`) |
-| Heads (Route 2 trainer) | `clinical` (auxiliary only) / `ct` (CT only) / `fusion_gated` (gated fusion); `ct_input ∈ {real, blank}` for blank-CT controls |
+| Route 2 gated fusion | Frozen SimCLR encoder per-patient CT embeddings (mean of 64 sampled axial slices) injected into a clinical trunk via per-sample gate `g = sigmoid(gate([c, t]))`; CT embeddings optionally reduced by PCA to 32 dims (`ct_pca_dim=32`) (`gated_fusion_model.py`, `preprocess_transfer/train_ctfusion.py`) |
+| Heads (Route 2 trainer) | `clinical` (auxiliary only) / `ct` (CT only) / `fusion_gated` (gated fusion); `ct_input ∈ {real, blank}` for architecture-matched blank-CT controls (blank = CT embeddings replaced with zero vectors) |
+| Stacked models (scale 56) | `train_stack_ct.py --meta pred` (stacked prediction) / `--meta predfeat` (stacked prediction-feature) |
 | CT-only Read-Films | `rerun/train_rerun.py` variant `rf` (`aux_feature_size=0`) |
-| Blank-CT control | CT volume zeroed (`ct_input=blank`), architecture and capacity otherwise identical |
+| Blank-CT control | CT input zeroed (`ct_input=blank` / blank embeddings), architecture and capacity otherwise identical |
 | Loss | FocalLoss (`train67.py`) |
 | Precision | Float32 (fp16 overflows on this task) |
 
-## 4. Training hyperparameters (code defaults)
+## 5. Training hyperparameters (code defaults)
 
 | Parameter | Campaign (`rerun/train_rerun.py`) | Fusion trainer (`preprocess_transfer/train_ctfusion.py`) | Base trainer (`train67.py`) |
 |---|---|---|---|
@@ -65,15 +81,6 @@ Model selection: best validation epoch by early stopping (patience 15); merged o
 predictions — each patient predicted once by the fold that never trained on them — combined into a
 single 229-patient ROC/AUC per run.
 
-## 5. SimCLR pretraining
-
-| Parameter | Value |
-|---|---|
-| unlabeled set | 950 unlabeled same-center liver CT studies |
-| encoder | ResNet-50 projection head; frozen after pretraining |
-| feature output | 2,048-dim per-slice features (stored f16) |
-| entry points | `train_simclr.py`, `train_simclr_val.py` |
-
 ## 6. Clinical subgroups (criteria; membership private)
 
 | Subgroup | Definition | n |
@@ -88,10 +95,13 @@ dictionary; `yazu4.py` provides a criteria-documented loader (`SUBGROUP_CSV`).
 
 ## 7. Statistics
 
-- Patient-level bootstrap confidence intervals for accuracy differences (`stats/gap_analysis.py`,
+- Patient-level bootstrap confidence intervals for subgroup accuracy differences (Table 7), with
+  Benjamini–Hochberg adjustment over the eight exploratory contrasts (`stats/gap_analysis.py`,
   `yazu4.bootstrap_ci`).
-- Benjamini–Hochberg FDR correction over the primary 8-contrast family (Tables 6) and over the full
-  40-contrast sensitivity family (Table 7).
-- Calibration: Brier score, ECE, calibration-slope (Table 10).
-- Decision-curve analysis (Fig. 4).
-- Power/threshold supplementary analyses (`stats/p3_bonus.py`).
+- Leave-one-patient-out sensitivity for the principal subgroup contrasts, fixed seed 2026 across 20
+  partitions, computed from existing OOF predictions without retraining (Supplementary Table S1;
+  `preprocess_transfer/repeatcv_ct_stats.py`).
+- Calibration: Brier score, ECE, calibration slope (Table 9).
+- Decision-curve analysis at threshold 0.50 (Figure 4).
+- Permutation experiments: inference-time history-feature permutation (flip rate, ΔAUC, subgroup
+  accuracy shifts) and shuffle-all-features-during-training (Table 8).
