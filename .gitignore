@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Data & artifacts (not distributed; regenerate locally)
+*.npy
+*.pth
+*.pt
+*.csv
+/data/
+/cache/
+/pretrained/
+/logs/
+/results/
+/stats/tables/
+/figures/
+
+# OS
+.DS_Store
